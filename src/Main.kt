@@ -1,38 +1,61 @@
 package com.engine.app
 
 import android.app.Activity
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Bundle
 import android.view.MotionEvent
-import android.view.SurfaceView
+import android.view.View
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.random.Random
 
-// 1. SHARED RECT GUI
+// ==========================================
+// 1. SHARED RECT GUI (Touch / Mouse Checks)
+// ==========================================
 data class Rect(val x: Float, val y: Float, val width: Float, val height: Float) {
     fun contains(px: Float, py: Float): Boolean =
         px >= x && px <= x + width && py >= y && py <= y + height
 }
 
-class GuiButton(val bounds: Rect, val onClick: () -> Unit) {
+class GuiButton(var bounds: Rect, val label: String = "", val onClick: () -> Unit) {
     private var pressed = false
+
     fun onPointerDown(x: Float, y: Float): Boolean {
-        if (bounds.contains(x, y)) { pressed = true; return true }
+        if (bounds.contains(x, y)) {
+            pressed = true
+            return true
+        }
         return false
     }
+
     fun onPointerUp(x: Float, y: Float) {
         if (pressed && bounds.contains(x, y)) onClick()
         pressed = false
     }
 }
 
+// ==========================================
 // 2. ADAPTIVE CHESS VS BOT (Chess.com style)
+// ==========================================
 enum class Color { WHITE, BLACK; fun opposite() = if (this == WHITE) BLACK else WHITE }
-enum class PieceType(val value: Int, val symbol: Char) {
-    PAWN(100, 'P'), KNIGHT(320, 'N'), BISHOP(330, 'B'),
-    ROOK(500, 'R'), QUEEN(900, 'Q'), KING(20000, 'K')
+
+enum class PieceType(val value: Int, val whiteGlyph: String, val blackGlyph: String) {
+    PAWN(100, "♙", "♟"),
+    KNIGHT(320, "♘", "♞"),
+    BISHOP(330, "♗", "♝"),
+    ROOK(500, "♖", "♜"),
+    QUEEN(900, "♕", "♛"),
+    KING(20000, "♔", "♚")
 }
 
-data class Piece(val type: PieceType, val color: Color)
+data class Piece(val type: PieceType, val color: Color) {
+    fun glyph(): String = if (color == Color.WHITE) type.whiteGlyph else type.blackGlyph
+}
+
 data class Square(val row: Int, val col: Int)
 data class Move(val from: Square, val to: Square, val promotion: PieceType? = null)
 
@@ -45,9 +68,11 @@ class ChessGame(
     var turn: Color = Color.WHITE
     var selected: Square? = null
     var legalMovesForSelected: List<Move> = emptyList()
+    var lastMove: Move? = null
     var gameOverMessage: String? = null
 
     var botElo: Int = 800
+    var lastLoss: Int = 0
     private val playerAccuracyHistory = mutableListOf<Int>()
     var onSoundEvent: ((String) -> Unit)? = null
 
@@ -68,8 +93,10 @@ class ChessGame(
         turn = Color.WHITE
         selected = null
         legalMovesForSelected = emptyList()
+        lastMove = null
         gameOverMessage = null
         playerAccuracyHistory.clear()
+        lastLoss = 0
     }
 
     fun handlePointerDown(px: Float, py: Float): Boolean {
@@ -112,10 +139,12 @@ class ChessGame(
         val bestReplyScore = findBestMoveWithScore(Color.WHITE, depth = 2)?.second ?: evalBefore
 
         applyMove(move)
+        lastMove = move
         onSoundEvent?.invoke(if (isInCheck(Color.BLACK)) "check" else "move")
 
         val afterMoveScore = -(findBestMoveWithScore(Color.BLACK, depth = 1)?.second ?: evaluateBoard(Color.BLACK))
-        adaptBotDifficulty((bestReplyScore - afterMoveScore).coerceAtLeast(0))
+        lastLoss = (bestReplyScore - afterMoveScore).coerceAtLeast(0)
+        adaptBotDifficulty(lastLoss)
 
         selected = null
         legalMovesForSelected = emptyList()
@@ -166,6 +195,7 @@ class ChessGame(
         }
 
         applyMove(chosen)
+        lastMove = chosen
         onSoundEvent?.invoke(if (isInCheck(Color.WHITE)) "check" else "move")
         turn = Color.WHITE
         checkGameOver()
@@ -292,7 +322,7 @@ class ChessGame(
         }
     }
 
-    private fun isInCheck(color: Color): Boolean {
+    fun isInCheck(color: Color): Boolean {
         var kingPos: Square? = null
         for (r in 0..7) for (c in 0..7) {
             val p = board[r][c]
@@ -314,25 +344,164 @@ class ChessGame(
     }
 }
 
-// 3. ANDROID ENTRYPOINT
+// ==========================================
+// 3. ANDROID BOARD VIEW + UI (Canvas)
+// ==========================================
+class ChessBoardView(context: Context, private val chess: ChessGame) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private val lightSquareColor = AndroidColor.parseColor("#EEEED2")
+    private val darkSquareColor = AndroidColor.parseColor("#769656")
+    private val selectedColor = AndroidColor.parseColor("#BACA44")
+    private val lastMoveColor = AndroidColor.parseColor("#F6F669")
+    private val hintColor = AndroidColor.argb(110, 20, 20, 20)
+    private val bgColor = AndroidColor.parseColor("#312E2B")
+    private val buttonColor = AndroidColor.parseColor("#81B64C")
+
+    private val restartButton = GuiButton(Rect(0f, 0f, 0f, 0f), "New Game") {
+        chess.reset()
+        invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val boardSize = min(w * 0.94f, h * 0.68f)
+        chess.squareSize = boardSize / 8f
+        chess.boardOriginX = (w - boardSize) / 2f
+        chess.boardOriginY = (h - boardSize) / 2f
+
+        val btnWidth = 300f
+        val btnHeight = 95f
+        val btnY = chess.boardOriginY + boardSize + 40f
+        restartButton.bounds = Rect((w - btnWidth) / 2f, btnY, btnWidth, btnHeight)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawColor(bgColor)
+
+        val sq = chess.squareSize
+        val ox = chess.boardOriginX
+        val oy = chess.boardOriginY
+
+        // 1. Top HUD: Adaptive Bot Elo & Status
+        textPaint.color = AndroidColor.WHITE
+        textPaint.textSize = 48f
+        canvas.drawText("Adaptive Bot  •  Elo ${chess.botElo}", width / 2f, oy - 75f, textPaint)
+
+        textPaint.textSize = 34f
+        textPaint.color = AndroidColor.parseColor("#CCCCCC")
+        val status = chess.gameOverMessage
+            ?: if (chess.isInCheck(chess.turn)) "CHECK! (${chess.turn})"
+            else "Turn: ${chess.turn}"
+        canvas.drawText(status, width / 2f, oy - 28f, textPaint)
+
+        // 2. Draw 8x8 Chessboard
+        for (r in 0..7) {
+            for (c in 0..7) {
+                val left = ox + c * sq
+                val top = oy + r * sq
+                val isLight = (r + c) % 2 == 0
+
+                paint.color = if (isLight) lightSquareColor else darkSquareColor
+                canvas.drawRect(left, top, left + sq, top + sq, paint)
+
+                val lm = chess.lastMove
+                if (lm != null && ((lm.from.row == r && lm.from.col == c) || (lm.to.row == r && lm.to.col == c))) {
+                    paint.color = lastMoveColor
+                    paint.alpha = 135
+                    canvas.drawRect(left, top, left + sq, top + sq, paint)
+                    paint.alpha = 255
+                }
+
+                val sel = chess.selected
+                if (sel != null && sel.row == r && sel.col == c) {
+                    paint.color = selectedColor
+                    canvas.drawRect(left, top, left + sq, top + sq, paint)
+                }
+
+                // Draw Piece
+                val piece = chess.board[r][c]
+                if (piece != null) {
+                    textPaint.textSize = sq * 0.78f
+                    textPaint.color = if (piece.color == Color.WHITE) AndroidColor.WHITE else AndroidColor.parseColor("#1A1A1A")
+                    // Subtle outline shadow for white pieces on light squares
+                    if (piece.color == Color.WHITE) {
+                        textPaint.setShadowLayer(4f, 0f, 2f, AndroidColor.BLACK)
+                    } else {
+                        textPaint.clearShadowLayer()
+                    }
+                    val centerY = top + sq * 0.76f
+                    canvas.drawText(piece.glyph(), left + sq / 2f, centerY, textPaint)
+                }
+            }
+        }
+        textPaint.clearShadowLayer()
+
+        // 3. Draw Legal Move Dots
+        paint.color = hintColor
+        for (m in chess.legalMovesForSelected) {
+            val cx = ox + m.to.col * sq + sq / 2f
+            val cy = oy + m.to.row * sq + sq / 2f
+            val isCapture = chess.board[m.to.row][m.to.col] != null
+            if (isCapture) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = sq * 0.08f
+                canvas.drawCircle(cx, cy, sq * 0.42f, paint)
+                paint.style = Paint.Style.FILL
+            } else {
+                canvas.drawCircle(cx, cy, sq * 0.16f, paint)
+            }
+        }
+
+        // 4. Draw Restart Button (Rect GUI)
+        val b = restartButton.bounds
+        paint.color = buttonColor
+        canvas.drawRoundRect(b.x, b.y, b.x + b.width, b.y + b.height, 18f, 18f, paint)
+        textPaint.color = AndroidColor.WHITE
+        textPaint.textSize = 40f
+        canvas.drawText(restartButton.label, b.x + b.width / 2f, b.y + b.height * 0.64f, textPaint)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (restartButton.onPointerDown(event.x, event.y)) return true
+                if (chess.handlePointerDown(event.x, event.y)) {
+                    invalidate()
+                    return true
+                }
+                invalidate()
+            }
+            MotionEvent.ACTION_UP -> {
+                restartButton.onPointerUp(event.x, event.y)
+                invalidate()
+            }
+        }
+        return true
+    }
+}
+
+// ==========================================
+// 4. ANDROID ENTRYPOINT
+// ==========================================
 class MainActivity : Activity() {
     private val chess = ChessGame()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         chess.onSoundEvent = { sound -> println("[Android Audio] $sound") }
-        setContentView(SurfaceView(this))
-    }
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            return chess.handlePointerDown(event.x, event.y)
-        }
-        return super.onTouchEvent(event)
+        setContentView(ChessBoardView(this, chess))
     }
 }
 
-// 4. PC / WINDOWS ENTRYPOINT
+// ==========================================
+// 5. PC / WINDOWS ENTRYPOINT
+// ==========================================
 fun main() {
     val chess = ChessGame(boardOriginX = 0f, boardOriginY = 0f, squareSize = 100f)
     chess.onSoundEvent = { sound -> println("[PC Audio] $sound") }
