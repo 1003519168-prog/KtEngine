@@ -34,12 +34,11 @@ jobs:
         with:
           gradle-version: ${{ inputs.gradle_version }}
 
-      - name: Create simplified project structure and files
+      - name: Create Gradle configs and AndroidManifest.xml
         run: |
           rm -rf src engine-core engine-android engine-windows
           mkdir -p src
 
-          # settings.gradle.kts
           cat << 'EOF' > settings.gradle.kts
           pluginManagement {
               repositories {
@@ -58,14 +57,12 @@ jobs:
           rootProject.name = "${{ inputs.engine_name }}"
           EOF
 
-          # gradle.properties
           cat << 'EOF' > gradle.properties
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
           kotlin.code.style=official
           EOF
 
-          # Android build.gradle.kts
           cat << 'EOF' > build.gradle.kts
           plugins {
               id("com.android.application") version "8.5.2"
@@ -110,7 +107,6 @@ jobs:
           }
           EOF
 
-          # Windows/JVM build-windows.gradle.kts (uses local Filament desktop JAR + same src/Main.kt)
           cat << 'EOF' > build-windows.gradle.kts
           plugins {
               kotlin("jvm") version "2.0.21"
@@ -139,7 +135,6 @@ jobs:
           }
           EOF
 
-          # AndroidManifest.xml (Explicit class name + fullscreen theme)
           cat << 'EOF' > src/AndroidManifest.xml
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <application
@@ -158,7 +153,8 @@ jobs:
           </manifest>
           EOF
 
-          # Single file: src/Main.kt (Rect GUI + Adaptive Chess + Board UI + Crash Screen + Android & PC)
+      - name: Create src/Main.kt
+        run: |
           cat << 'EOF' > src/Main.kt
           package com.engine.app
 
@@ -195,16 +191,12 @@ jobs:
               }
           }
 
-          // 2. ADAPTIVE CHESS VS BOT (Chess.com style)
+          // 2. ADAPTIVE CHESS VS BOT
           enum class Color { WHITE, BLACK; fun opposite() = if (this == WHITE) BLACK else WHITE }
 
           enum class PieceType(val value: Int, val whiteGlyph: String, val blackGlyph: String) {
-              PAWN(100, "♙", "♟"),
-              KNIGHT(320, "♘", "♞"),
-              BISHOP(330, "♗", "♝"),
-              ROOK(500, "♖", "♜"),
-              QUEEN(900, "♕", "♛"),
-              KING(20000, "♔", "♚")
+              PAWN(100, "♙", "♟"), KNIGHT(320, "♘", "♞"), BISHOP(330, "♗", "♝"),
+              ROOK(500, "♖", "♜"), QUEEN(900, "♕", "♛"), KING(20000, "♔", "♚")
           }
 
           data class Piece(val type: PieceType, val color: Color) {
@@ -225,7 +217,6 @@ jobs:
               var legalMovesForSelected: List<Move> = emptyList()
               var lastMove: Move? = null
               var gameOverMessage: String? = null
-
               var botElo: Int = 800
               var lastLoss: Int = 0
               private val playerAccuracyHistory = mutableListOf<Int>()
@@ -245,35 +236,22 @@ jobs:
                       board[6][c] = Piece(PieceType.PAWN, Color.WHITE)
                       board[7][c] = Piece(backRank[c], Color.WHITE)
                   }
-                  turn = Color.WHITE
-                  selected = null
-                  legalMovesForSelected = emptyList()
-                  lastMove = null
-                  gameOverMessage = null
-                  playerAccuracyHistory.clear()
-                  lastLoss = 0
+                  turn = Color.WHITE; selected = null; legalMovesForSelected = emptyList()
+                  lastMove = null; gameOverMessage = null; playerAccuracyHistory.clear(); lastLoss = 0
               }
 
               fun handlePointerDown(px: Float, py: Float): Boolean {
                   if (gameOverMessage != null || turn != Color.WHITE) return false
                   val boardRect = Rect(boardOriginX, boardOriginY, squareSize * 8, squareSize * 8)
-                  if (!boardRect.contains(px, py)) {
-                      selected = null
-                      legalMovesForSelected = emptyList()
-                      return false
-                  }
+                  if (!boardRect.contains(px, py)) { selected = null; legalMovesForSelected = emptyList(); return false }
 
                   val col = ((px - boardOriginX) / squareSize).toInt().coerceIn(0, 7)
                   val row = ((py - boardOriginY) / squareSize).toInt().coerceIn(0, 7)
                   val clicked = Square(row, col)
 
-                  val currentSelected = selected
-                  if (currentSelected != null) {
+                  if (selected != null) {
                       val chosenMove = legalMovesForSelected.find { it.to == clicked }
-                      if (chosenMove != null) {
-                          executePlayerMoveAndAdapt(chosenMove)
-                          return true
-                      }
+                      if (chosenMove != null) { executePlayerMoveAndAdapt(chosenMove); return true }
                   }
 
                   val piece = board[row][col]
@@ -282,28 +260,18 @@ jobs:
                       legalMovesForSelected = generateLegalMoves(Color.WHITE).filter { it.from == clicked }
                       return true
                   }
-
-                  selected = null
-                  legalMovesForSelected = emptyList()
-                  return false
+                  selected = null; legalMovesForSelected = emptyList(); return false
               }
 
               private fun executePlayerMoveAndAdapt(move: Move) {
                   val evalBefore = evaluateBoard(Color.WHITE)
-                  val bestReplyScore = findBestMoveWithScore(Color.WHITE, depth = 2)?.second ?: evalBefore
-
-                  applyMove(move)
-                  lastMove = move
+                  val bestReplyScore = findBestMoveWithScore(Color.WHITE, 2)?.second ?: evalBefore
+                  applyMove(move); lastMove = move
                   onSoundEvent?.invoke(if (isInCheck(Color.BLACK)) "check" else "move")
-
-                  val afterMoveScore = -(findBestMoveWithScore(Color.BLACK, depth = 1)?.second ?: evaluateBoard(Color.BLACK))
+                  val afterMoveScore = -(findBestMoveWithScore(Color.BLACK, 1)?.second ?: evaluateBoard(Color.BLACK))
                   lastLoss = (bestReplyScore - afterMoveScore).coerceAtLeast(0)
                   adaptBotDifficulty(lastLoss)
-
-                  selected = null
-                  legalMovesForSelected = emptyList()
-                  turn = Color.BLACK
-
+                  selected = null; legalMovesForSelected = emptyList(); turn = Color.BLACK
                   checkGameOver()
                   if (gameOverMessage == null) makeAdaptiveBotMove()
               }
@@ -312,47 +280,26 @@ jobs:
                   playerAccuracyHistory.add(centipawnLoss)
                   if (playerAccuracyHistory.size > 6) playerAccuracyHistory.removeAt(0)
                   val avgLoss = playerAccuracyHistory.average()
-
-                  val delta = when {
-                      avgLoss < 30 -> +45
-                      avgLoss < 80 -> +15
-                      avgLoss < 180 -> -15
-                      else -> -45
-                  }
+                  val delta = when { avgLoss < 30 -> 45; avgLoss < 80 -> 15; avgLoss < 180 -> -15; else -> -45 }
                   botElo = (botElo + delta).coerceIn(400, 1800)
               }
 
               private fun makeAdaptiveBotMove() {
                   val legal = generateLegalMoves(Color.BLACK)
                   if (legal.isEmpty()) { checkGameOver(); return }
-
-                  val depth = when {
-                      botElo < 900 -> 1
-                      botElo < 1400 -> 2
-                      else -> 3
-                  }
+                  val depth = when { botElo < 900 -> 1; botElo < 1400 -> 2; else -> 3 }
                   val blunderChance = ((1800 - botElo) / 1400f).coerceIn(0.05f, 0.75f)
-
-                  val scoredMoves = legal.map { move ->
-                      val snap = snapshotBoard()
-                      applyMove(move)
+                  val scored = legal.map { m ->
+                      val snap = snapshotBoard(); applyMove(m)
                       val score = -minimax(depth - 1, -99999, 99999, Color.WHITE)
-                      restoreBoard(snap)
-                      move to score
+                      restoreBoard(snap); m to score
                   }.sortedByDescending { it.second }
-
-                  val chosen = if (Random.nextFloat() < blunderChance && scoredMoves.size > 1) {
-                      val poolSize = scoredMoves.size.coerceAtMost(if (botElo < 800) 6 else 3)
-                      scoredMoves[Random.nextInt(poolSize)].first
-                  } else {
-                      scoredMoves.first().first
-                  }
-
-                  applyMove(chosen)
-                  lastMove = chosen
+                  val chosen = if (Random.nextFloat() < blunderChance && scored.size > 1) {
+                      scored[Random.nextInt(scored.size.coerceAtMost(if (botElo < 800) 6 else 3))].first
+                  } else scored.first().first
+                  applyMove(chosen); lastMove = chosen
                   onSoundEvent?.invoke(if (isInCheck(Color.WHITE)) "check" else "move")
-                  turn = Color.WHITE
-                  checkGameOver()
+                  turn = Color.WHITE; checkGameOver()
               }
 
               private fun checkGameOver() {
@@ -364,11 +311,9 @@ jobs:
               private fun findBestMoveWithScore(color: Color, depth: Int): Pair<Move, Int>? {
                   val legal = generateLegalMoves(color)
                   if (legal.isEmpty()) return null
-                  var bestMove = legal.first()
-                  var bestScore = -99999
+                  var bestMove = legal.first(); var bestScore = -99999
                   for (m in legal) {
-                      val snap = snapshotBoard()
-                      applyMove(m)
+                      val snap = snapshotBoard(); applyMove(m)
                       val score = -minimax(depth - 1, -99999, 99999, color.opposite())
                       restoreBoard(snap)
                       if (score > bestScore) { bestScore = score; bestMove = m }
@@ -380,11 +325,9 @@ jobs:
                   if (depth == 0) return evaluateBoard(color)
                   val moves = generateLegalMoves(color)
                   if (moves.isEmpty()) return if (isInCheck(color)) -20000 - depth else 0
-                  var alpha = alphaInit
-                  var best = -99999
+                  var alpha = alphaInit; var best = -99999
                   for (m in moves) {
-                      val snap = snapshotBoard()
-                      applyMove(m)
+                      val snap = snapshotBoard(); applyMove(m)
                       val score = -minimax(depth - 1, -beta, -alpha, color.opposite())
                       restoreBoard(snap)
                       if (score > best) best = score
@@ -398,21 +341,16 @@ jobs:
                   var score = 0
                   for (r in 0..7) for (c in 0..7) {
                       val p = board[r][c] ?: continue
-                      val centerBonus = (3.5 - abs(r - 3.5) + 3.5 - abs(c - 3.5)).toInt() * 4
-                      val v = p.type.value + if (p.type != PieceType.KING) centerBonus else 0
+                      val center = (3.5 - abs(r - 3.5) + 3.5 - abs(c - 3.5)).toInt() * 4
+                      val v = p.type.value + if (p.type != PieceType.KING) center else 0
                       score += if (p.color == perspective) v else -v
                   }
                   return score
               }
 
-              fun generateLegalMoves(color: Color): List<Move> =
-                  generatePseudoMoves(color).filter { move ->
-                      val snap = snapshotBoard()
-                      applyMove(move)
-                      val safe = !isInCheck(color)
-                      restoreBoard(snap)
-                      safe
-                  }
+              fun generateLegalMoves(color: Color): List<Move> = generatePseudoMoves(color).filter { m ->
+                  val snap = snapshotBoard(); applyMove(m); val safe = !isInCheck(color); restoreBoard(snap); safe
+              }
 
               private fun generatePseudoMoves(color: Color): List<Move> {
                   val moves = mutableListOf<Move>()
@@ -428,100 +366,72 @@ jobs:
                               if (nr in 0..7) {
                                   if (board[nr][c] == null) {
                                       moves.add(Move(from, Square(nr, c), if (nr == 0 || nr == 7) PieceType.QUEEN else null))
-                                      if (r == startRow && board[r + dir * 2][c] == null) {
-                                          moves.add(Move(from, Square(r + dir * 2, c)))
-                                      }
+                                      if (r == startRow && board[r + dir * 2][c] == null) moves.add(Move(from, Square(r + dir * 2, c)))
                                   }
                                   for (dc in listOf(-1, 1)) {
                                       val nc = c + dc
-                                      if (nc in 0..7 && board[nr][nc]?.color == color.opposite()) {
+                                      if (nc in 0..7 && board[nr][nc]?.color == color.opposite())
                                           moves.add(Move(from, Square(nr, nc), if (nr == 0 || nr == 7) PieceType.QUEEN else null))
-                                      }
                                   }
                               }
                           }
-                          PieceType.KNIGHT -> {
-                              for ((dr, dc) in listOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1)) {
-                                  val nr = r + dr; val nc = c + dc
-                                  if (nr in 0..7 && nc in 0..7 && board[nr][nc]?.color != color) moves.add(Move(from, Square(nr, nc)))
-                              }
+                          PieceType.KNIGHT -> for ((dr, dc) in listOf(-2 to -1,-2 to 1,-1 to -2,-1 to 2,1 to -2,1 to 2,2 to -1,2 to 1)) {
+                              val nr = r + dr; val nc = c + dc
+                              if (nr in 0..7 && nc in 0..7 && board[nr][nc]?.color != color) moves.add(Move(from, Square(nr, nc)))
                           }
-                          PieceType.BISHOP -> addSlidingMoves(moves, from, color, listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1))
-                          PieceType.ROOK -> addSlidingMoves(moves, from, color, listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1))
-                          PieceType.QUEEN -> addSlidingMoves(moves, from, color, listOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1, -1 to 0, 1 to 0, 0 to -1, 0 to 1))
-                          PieceType.KING -> {
-                              for (dr in -1..1) for (dc in -1..1) {
-                                  if (dr == 0 && dc == 0) continue
-                                  val nr = r + dr; val nc = c + dc
-                                  if (nr in 0..7 && nc in 0..7 && board[nr][nc]?.color != color) moves.add(Move(from, Square(nr, nc)))
-                              }
+                          PieceType.BISHOP -> addSliding(moves, from, color, listOf(-1 to -1,-1 to 1,1 to -1,1 to 1))
+                          PieceType.ROOK -> addSliding(moves, from, color, listOf(-1 to 0,1 to 0,0 to -1,0 to 1))
+                          PieceType.QUEEN -> addSliding(moves, from, color, listOf(-1 to -1,-1 to 1,1 to -1,1 to 1,-1 to 0,1 to 0,0 to -1,0 to 1))
+                          PieceType.KING -> for (dr in -1..1) for (dc in -1..1) {
+                              if (dr == 0 && dc == 0) continue
+                              val nr = r + dr; val nc = c + dc
+                              if (nr in 0..7 && nc in 0..7 && board[nr][nc]?.color != color) moves.add(Move(from, Square(nr, nc)))
                           }
                       }
                   }
                   return moves
               }
 
-              private fun addSlidingMoves(out: MutableList<Move>, from: Square, color: Color, dirs: List<Pair<Int, Int>>) {
+              private fun addSliding(out: MutableList<Move>, from: Square, color: Color, dirs: List<Pair<Int, Int>>) {
                   for ((dr, dc) in dirs) {
                       var r = from.row + dr; var c = from.col + dc
                       while (r in 0..7 && c in 0..7) {
-                          val target = board[r][c]
-                          if (target == null) out.add(Move(from, Square(r, c)))
-                          else {
-                              if (target.color != color) out.add(Move(from, Square(r, c)))
-                              break
-                          }
+                          val t = board[r][c]
+                          if (t == null) out.add(Move(from, Square(r, c)))
+                          else { if (t.color != color) out.add(Move(from, Square(r, c))); break }
                           r += dr; c += dc
                       }
                   }
               }
 
               fun isInCheck(color: Color): Boolean {
-                  var kingPos: Square? = null
+                  var kp: Square? = null
                   for (r in 0..7) for (c in 0..7) {
                       val p = board[r][c]
-                      if (p != null && p.type == PieceType.KING && p.color == color) kingPos = Square(r, c)
+                      if (p != null && p.type == PieceType.KING && p.color == color) kp = Square(r, c)
                   }
-                  val kp = kingPos ?: return false
-                  return generatePseudoMoves(color.opposite()).any { it.to == kp }
+                  val king = kp ?: return false
+                  return generatePseudoMoves(color.opposite()).any { it.to == king }
               }
 
-              private fun applyMove(move: Move) {
-                  val p = board[move.from.row][move.from.col] ?: return
-                  board[move.from.row][move.from.col] = null
-                  board[move.to.row][move.to.col] = if (move.promotion != null) Piece(move.promotion, p.color) else p
+              private fun applyMove(m: Move) {
+                  val p = board[m.from.row][m.from.col] ?: return
+                  board[m.from.row][m.from.col] = null
+                  board[m.to.row][m.to.col] = if (m.promotion != null) Piece(m.promotion, p.color) else p
               }
 
               private fun snapshotBoard(): Array<Array<Piece?>> = Array(8) { r -> board[r].copyOf() }
-              private fun restoreBoard(snap: Array<Array<Piece?>>) {
-                  for (r in 0..7) for (c in 0..7) board[r][c] = snap[r][c]
-              }
+              private fun restoreBoard(snap: Array<Array<Piece?>>) { for (r in 0..7) for (c in 0..7) board[r][c] = snap[r][c] }
           }
 
-          // 3. ANDROID BOARD VIEW + UI (Software layer enabled to prevent GPU crashes)
+          // 3. ANDROID BOARD VIEW + UI
           class ChessBoardView(context: Context, private val chess: ChessGame) : View(context) {
-              init {
-                  setLayerType(LAYER_TYPE_SOFTWARE, null)
-              }
-
+              init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
               private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
               private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                  textAlign = Paint.Align.CENTER
-                  typeface = Typeface.DEFAULT_BOLD
+                  textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
               }
-
-              private val lightSquareColor = AndroidColor.parseColor("#EEEED2")
-              private val darkSquareColor = AndroidColor.parseColor("#769656")
-              private val selectedColor = AndroidColor.parseColor("#BACA44")
-              private val lastMoveColor = AndroidColor.parseColor("#F6F669")
-              private val hintColor = AndroidColor.argb(110, 20, 20, 20)
-              private val bgColor = AndroidColor.parseColor("#312E2B")
-              private val buttonColor = AndroidColor.parseColor("#81B64C")
-
-              private val restartButton = GuiButton(Rect(0f, 0f, 0f, 0f), "New Game") {
-                  chess.reset()
-                  invalidate()
-              }
+              private val restartButton = GuiButton(Rect(0f, 0f, 0f, 0f), "New Game") { chess.reset(); invalidate() }
 
               override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
                   super.onSizeChanged(w, h, oldw, oldh)
@@ -530,87 +440,55 @@ jobs:
                   chess.squareSize = boardSize / 8f
                   chess.boardOriginX = (w - boardSize) / 2f
                   chess.boardOriginY = (h - boardSize) / 2f
-
-                  val btnWidth = 300f
-                  val btnHeight = 95f
-                  val btnY = chess.boardOriginY + boardSize + 40f
-                  restartButton.bounds = Rect((w - btnWidth) / 2f, btnY, btnWidth, btnHeight)
+                  restartButton.bounds = Rect((w - 300f) / 2f, chess.boardOriginY + boardSize + 40f, 300f, 95f)
               }
 
               override fun onDraw(canvas: Canvas) {
                   super.onDraw(canvas)
-                  canvas.drawColor(bgColor)
+                  canvas.drawColor(AndroidColor.parseColor("#312E2B"))
+                  val sq = chess.squareSize; val ox = chess.boardOriginX; val oy = chess.boardOriginY
 
-                  val sq = chess.squareSize
-                  val ox = chess.boardOriginX
-                  val oy = chess.boardOriginY
-
-                  textPaint.color = AndroidColor.WHITE
-                  textPaint.textSize = 48f
+                  textPaint.color = AndroidColor.WHITE; textPaint.textSize = 48f
                   canvas.drawText("Adaptive Bot  •  Elo ${chess.botElo}", width / 2f, oy - 75f, textPaint)
-
-                  textPaint.textSize = 34f
-                  textPaint.color = AndroidColor.parseColor("#CCCCCC")
-                  val status = chess.gameOverMessage
-                      ?: if (chess.isInCheck(chess.turn)) "CHECK! (${chess.turn})"
-                      else "Turn: ${chess.turn}"
+                  textPaint.textSize = 34f; textPaint.color = AndroidColor.parseColor("#CCCCCC")
+                  val status = chess.gameOverMessage ?: if (chess.isInCheck(chess.turn)) "CHECK! (${chess.turn})" else "Turn: ${chess.turn}"
                   canvas.drawText(status, width / 2f, oy - 28f, textPaint)
 
-                  for (r in 0..7) {
-                      for (c in 0..7) {
-                          val left = ox + c * sq
-                          val top = oy + r * sq
-                          paint.color = if ((r + c) % 2 == 0) lightSquareColor else darkSquareColor
-                          canvas.drawRect(left, top, left + sq, top + sq, paint)
-
-                          val lm = chess.lastMove
-                          if (lm != null && ((lm.from.row == r && lm.from.col == c) || (lm.to.row == r && lm.to.col == c))) {
-                              paint.color = lastMoveColor
-                              paint.alpha = 135
-                              canvas.drawRect(left, top, left + sq, top + sq, paint)
-                              paint.alpha = 255
-                          }
-
-                          val sel = chess.selected
-                          if (sel != null && sel.row == r && sel.col == c) {
-                              paint.color = selectedColor
-                              canvas.drawRect(left, top, left + sq, top + sq, paint)
-                          }
-
-                          val piece = chess.board[r][c]
-                          if (piece != null) {
-                              textPaint.textSize = sq * 0.78f
-                              textPaint.color = if (piece.color == Color.WHITE) AndroidColor.WHITE else AndroidColor.parseColor("#1A1A1A")
-                              if (piece.color == Color.WHITE) {
-                                  textPaint.setShadowLayer(4f, 0f, 2f, AndroidColor.BLACK)
-                              } else {
-                                  textPaint.clearShadowLayer()
-                              }
-                              canvas.drawText(piece.glyph(), left + sq / 2f, top + sq * 0.76f, textPaint)
-                          }
+                  for (r in 0..7) for (c in 0..7) {
+                      val left = ox + c * sq; val top = oy + r * sq
+                      paint.color = if ((r + c) % 2 == 0) AndroidColor.parseColor("#EEEED2") else AndroidColor.parseColor("#769656")
+                      canvas.drawRect(left, top, left + sq, top + sq, paint)
+                      val lm = chess.lastMove
+                      if (lm != null && ((lm.from.row == r && lm.from.col == c) || (lm.to.row == r && lm.to.col == c))) {
+                          paint.color = AndroidColor.parseColor("#F6F669"); paint.alpha = 135
+                          canvas.drawRect(left, top, left + sq, top + sq, paint); paint.alpha = 255
                       }
+                      val sel = chess.selected
+                      if (sel != null && sel.row == r && sel.col == c) {
+                          paint.color = AndroidColor.parseColor("#BACA44")
+                          canvas.drawRect(left, top, left + sq, top + sq, paint)
+                      }
+                      val p = chess.board[r][c] ?: continue
+                      textPaint.textSize = sq * 0.78f
+                      textPaint.color = if (p.color == Color.WHITE) AndroidColor.WHITE else AndroidColor.parseColor("#1A1A1A")
+                      if (p.color == Color.WHITE) textPaint.setShadowLayer(4f, 0f, 2f, AndroidColor.BLACK) else textPaint.clearShadowLayer()
+                      canvas.drawText(p.glyph(), left + sq / 2f, top + sq * 0.76f, textPaint)
                   }
                   textPaint.clearShadowLayer()
 
-                  paint.color = hintColor
+                  paint.color = AndroidColor.argb(110, 20, 20, 20)
                   for (m in chess.legalMovesForSelected) {
-                      val cx = ox + m.to.col * sq + sq / 2f
-                      val cy = oy + m.to.row * sq + sq / 2f
+                      val cx = ox + m.to.col * sq + sq / 2f; val cy = oy + m.to.row * sq + sq / 2f
                       if (chess.board[m.to.row][m.to.col] != null) {
-                          paint.style = Paint.Style.STROKE
-                          paint.strokeWidth = sq * 0.08f
-                          canvas.drawCircle(cx, cy, sq * 0.42f, paint)
-                          paint.style = Paint.Style.FILL
-                      } else {
-                          canvas.drawCircle(cx, cy, sq * 0.16f, paint)
-                      }
+                          paint.style = Paint.Style.STROKE; paint.strokeWidth = sq * 0.08f
+                          canvas.drawCircle(cx, cy, sq * 0.42f, paint); paint.style = Paint.Style.FILL
+                      } else canvas.drawCircle(cx, cy, sq * 0.16f, paint)
                   }
 
                   val b = restartButton.bounds
-                  paint.color = buttonColor
+                  paint.color = AndroidColor.parseColor("#81B64C")
                   canvas.drawRoundRect(b.x, b.y, b.x + b.width, b.y + b.height, 18f, 18f, paint)
-                  textPaint.color = AndroidColor.WHITE
-                  textPaint.textSize = 40f
+                  textPaint.color = AndroidColor.WHITE; textPaint.textSize = 40f
                   canvas.drawText(restartButton.label, b.x + b.width / 2f, b.y + b.height * 0.64f, textPaint)
               }
 
@@ -618,43 +496,29 @@ jobs:
                   when (event.actionMasked) {
                       MotionEvent.ACTION_DOWN -> {
                           if (restartButton.onPointerDown(event.x, event.y)) return true
-                          chess.handlePointerDown(event.x, event.y)
-                          invalidate()
-                          return true
+                          chess.handlePointerDown(event.x, event.y); invalidate(); return true
                       }
-                      MotionEvent.ACTION_UP -> {
-                          restartButton.onPointerUp(event.x, event.y)
-                          invalidate()
-                      }
+                      MotionEvent.ACTION_UP -> { restartButton.onPointerUp(event.x, event.y); invalidate() }
                   }
                   return true
               }
           }
 
-          // 4. ANDROID ENTRYPOINT (With on-screen crash logger)
+          // 4. ANDROID ENTRYPOINT (with on-screen crash logger)
           class MainActivity : Activity() {
               private val chess = ChessGame()
-
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  Thread.setDefaultUncaughtExceptionHandler { _, e ->
-                      runOnUiThread { showCrash(e) }
-                  }
+                  Thread.setDefaultUncaughtExceptionHandler { _, e -> runOnUiThread { showCrash(e) } }
                   try {
                       chess.onSoundEvent = { sound -> println("[Android Audio] $sound") }
                       setContentView(ChessBoardView(this, chess))
-                  } catch (e: Throwable) {
-                      showCrash(e)
-                  }
+                  } catch (e: Throwable) { showCrash(e) }
               }
-
               private fun showCrash(e: Throwable) {
                   val tv = TextView(this).apply {
-                      text = "CRASH:\n${e.stackTraceToString()}"
-                      textSize = 13f
-                      setPadding(32, 64, 32, 32)
-                      setTextColor(AndroidColor.RED)
-                      setBackgroundColor(AndroidColor.BLACK)
+                      text = "CRASH:\n${e.stackTraceToString()}"; textSize = 13f
+                      setPadding(32, 64, 32, 32); setTextColor(AndroidColor.RED); setBackgroundColor(AndroidColor.BLACK)
                   }
                   setContentView(ScrollView(this).apply { addView(tv) })
               }
@@ -664,8 +528,7 @@ jobs:
           fun main() {
               val chess = ChessGame(boardOriginX = 0f, boardOriginY = 0f, squareSize = 100f)
               chess.onSoundEvent = { sound -> println("[PC Audio] $sound") }
-              chess.handlePointerDown(450f, 650f)
-              chess.handlePointerDown(450f, 450f)
+              chess.handlePointerDown(450f, 650f); chess.handlePointerDown(450f, 450f)
               println("Adaptive Bot Elo: ${chess.botElo}")
           }
           EOF
