@@ -17,8 +17,8 @@ android {
 
     sourceSets {
         getByName("main") {
-            java.srcDirs("src/main/kotlin")
-            manifest.srcFile("src/main/AndroidManifest.xml")
+            java.srcDirs("src")
+            manifest.srcFile("src/AndroidManifest.xml")
         }
     }
 
@@ -32,7 +32,6 @@ android {
 }
 
 dependencies {
-    // Filament 3D + libGDX Audio
     implementation("com.google.android.filament:filament-android:1.53.4")
     implementation("com.badlogicgames.gdx:gdx:1.12.1")
     implementation("com.badlogicgames.gdx:gdx-backend-android:1.12.1")

@@ -12,4 +12,4 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "kotlin-filament-engine"
+rootProject.name = "KtEngine"

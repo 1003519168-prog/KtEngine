@@ -5,8 +5,7 @@ plugins {
 
 sourceSets {
     main {
-        kotlin.srcDirs("src/main/kotlin")
-        kotlin.exclude("com/engine/app/MainActivity.kt")
+        kotlin.srcDirs("src")
     }
 }
 
@@ -18,7 +17,7 @@ dependencies {
 }
 
 application {
-    mainClass.set("MainKt")
+    mainClass.set("com.engine.app.MainKt")
 }
 
 kotlin {
