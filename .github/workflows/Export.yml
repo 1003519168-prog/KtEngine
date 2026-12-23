@@ -3,6 +3,10 @@ name: Build Engine (Android / Windows)
 on:
   workflow_dispatch:
     inputs:
+      app_name:
+        description: 'App name (used for APK label and artifact name)'
+        required: true
+        default: 'KtEngine'
       target:
         description: 'Target to build'
         required: true
@@ -26,6 +30,10 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Apply App Name to AndroidManifest.xml
+        run: |
+          sed -i 's/android:label="[^"]*"/android:label="${{ inputs.app_name }}"/' src/AndroidManifest.xml
+
       - name: Setup Gradle (with caching)
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -37,7 +45,7 @@ jobs:
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: engine-android-apk
+          name: ${{ inputs.app_name }}-android-apk
           path: build/outputs/apk/debug/*.apk
 
   build-windows:
@@ -53,6 +61,10 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
+
+      - name: Apply App Name to settings.gradle.kts
+        run: |
+          sed -i 's/rootProject.name = "[^"]*"/rootProject.name = "${{ inputs.app_name }}"/' settings.gradle.kts
 
       - name: Download Filament Desktop JAR
         run: |
@@ -73,5 +85,5 @@ jobs:
       - name: Upload Windows Build
         uses: actions/upload-artifact@v4
         with:
-          name: engine-windows-app
+          name: ${{ inputs.app_name }}-windows-app
           path: build/install/*/
