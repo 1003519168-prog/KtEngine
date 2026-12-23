@@ -10,7 +10,7 @@ sourceSets {
 }
 
 dependencies {
-    implementation("com.google.android.filament:filament-java:1.53.4")
+    implementation(files("libs/filament-java.jar"))
     implementation("com.badlogicgames.gdx:gdx:1.12.1")
     implementation("com.badlogicgames.gdx:gdx-backend-lwjgl3:1.12.1")
     runtimeOnly("com.badlogicgames.gdx:gdx-platform:1.12.1:natives-desktop")
