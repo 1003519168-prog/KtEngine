@@ -26,14 +26,13 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Setup Gradle
+      - name: Setup Gradle (with caching)
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleDebug --no-daemon --parallel --build-cache
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
@@ -42,9 +41,9 @@ jobs:
           path: build/outputs/apk/debug/*.apk
 
   build-windows:
-    name: Build Windows Distribution
+    name: Build Windows Distribution (Fast Linux Runner)
     if: inputs.target == 'both'
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -55,11 +54,13 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Gradle
+      - name: Setup Gradle (with caching)
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
 
       - name: Build Windows App Bundle
-        run: .\gradlew.bat -b build-windows.gradle.kts installDist --no-daemon
+        run: ./gradlew -b build-windows.gradle.kts installDist --no-daemon --parallel --build-cache
 
       - name: Upload Windows Build
         uses: actions/upload-artifact@v4
