@@ -33,13 +33,13 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build Debug APK
-        run: ./gradlew :engine-android:assembleDebug --no-daemon
+        run: ./gradlew assembleDebug --no-daemon
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: engine-android-apk
-          path: engine-android/build/outputs/apk/debug/*.apk
+          path: build/outputs/apk/debug/*.apk
 
   build-windows:
     name: Build Windows Distribution
@@ -59,10 +59,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build Windows App Bundle
-        run: .\gradlew.bat :engine-windows:installDist --no-daemon
+        run: .\gradlew.bat -b build-windows.gradle.kts installDist --no-daemon
 
       - name: Upload Windows Build
         uses: actions/upload-artifact@v4
         with:
           name: engine-windows-app
-          path: engine-windows/build/install/engine-windows/
+          path: build/install/*/
