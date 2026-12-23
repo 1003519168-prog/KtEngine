@@ -54,6 +54,14 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Download Filament Desktop JAR
+        run: |
+          mkdir -p libs
+          curl -L https://github.com/google/filament/releases/download/v1.53.4/filament-v1.53.4-linux.tgz -o filament.tgz
+          tar -xzf filament.tgz
+          cp filament/lib/x86_64/filament-java.jar libs/ || true
+          rm -rf filament filament.tgz
+
       - name: Setup Gradle (with caching)
         uses: gradle/actions/setup-gradle@v4
         with:
