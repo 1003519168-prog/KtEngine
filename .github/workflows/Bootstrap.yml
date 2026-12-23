@@ -1,4 +1,4 @@
-name: Bootstrap Engine Repo
+name: Bootstrap Engine Repo (Android + Windows)
 
 on:
   workflow_dispatch:
@@ -7,6 +7,11 @@ on:
         description: 'Root project name'
         required: true
         default: 'kotlin-filament-engine'
+      include_windows:
+        description: 'Include Windows desktop module (false = Android only)'
+        required: true
+        type: boolean
+        default: true
       gradle_version:
         description: 'Gradle wrapper version'
         required: false
@@ -38,8 +43,7 @@ jobs:
         run: |
           mkdir -p engine-core/src/main/kotlin/engine/gui
           mkdir -p engine-core/src/main/kotlin/engine/audio
-          mkdir -p engine-desktop/src/main/kotlin
-          mkdir -p engine-android/src/main/kotlin
+          mkdir -p engine-android/src/main/kotlin/com/engine/app
 
           # settings.gradle.kts
           cat << 'EOF' > settings.gradle.kts
@@ -58,26 +62,35 @@ jobs:
               }
           }
           rootProject.name = "${{ inputs.engine_name }}"
-          include(":engine-core", ":engine-desktop")
-          // Uncomment once Android SDK & build.gradle.kts are configured:
-          // include(":engine-android")
+          include(":engine-core", ":engine-android")
           EOF
+
+          if [ "${{ inputs.include_windows }}" = "true" ]; then
+            echo 'include(":engine-windows")' >> settings.gradle.kts
+          fi
 
           # Root build.gradle.kts
           cat << 'EOF' > build.gradle.kts
           plugins {
               kotlin("jvm") version "2.0.21" apply false
+              kotlin("android") version "2.0.21" apply false
+              id("com.android.application") version "8.5.2" apply false
           }
           EOF
 
-          # engine-core/build.gradle.kts
+          # gradle.properties (required for AndroidX)
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+          # engine-core/build.gradle.kts (Pure shared Kotlin)
           cat << 'EOF' > engine-core/build.gradle.kts
           plugins {
               kotlin("jvm")
           }
           dependencies {
-              // Filament Java bindings (core) & libGDX core/audio
-              implementation("com.google.android.filament:filament-java:1.53.4")
               implementation("com.badlogicgames.gdx:gdx:1.12.1")
           }
           kotlin {
@@ -85,26 +98,7 @@ jobs:
           }
           EOF
 
-          # engine-desktop/build.gradle.kts
-          cat << 'EOF' > engine-desktop/build.gradle.kts
-          plugins {
-              kotlin("jvm")
-              application
-          }
-          dependencies {
-              implementation(project(":engine-core"))
-              implementation("com.badlogicgames.gdx:gdx-backend-lwjgl3:1.12.1")
-              runtimeOnly("com.badlogicgames.gdx:gdx-platform:1.12.1:natives-desktop")
-          }
-          application {
-              mainClass.set("MainKt")
-          }
-          kotlin {
-              jvmToolchain(17)
-          }
-          EOF
-
-          # Minimal Rect GUI starter
+          # engine-core: Rect GUI
           cat << 'EOF' > engine-core/src/main/kotlin/engine/gui/RectGui.kt
           package engine.gui
 
@@ -133,7 +127,7 @@ jobs:
           }
           EOF
 
-          # Minimal Audio interface starter
+          # engine-core: Audio interface
           cat << 'EOF' > engine-core/src/main/kotlin/engine/audio/AudioEngine.kt
           package engine.audio
 
@@ -144,12 +138,128 @@ jobs:
           }
           EOF
 
-          # Minimal Desktop entrypoint
-          cat << 'EOF' > engine-desktop/src/main/kotlin/Main.kt
-          fun main() {
-              println("Engine bootstrapped successfully!")
+          # engine-android/build.gradle.kts
+          cat << 'EOF' > engine-android/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              kotlin("android")
+          }
+          android {
+              namespace = "com.engine.app"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.engine.app"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          dependencies {
+              implementation(project(":engine-core"))
+              implementation("com.google.android.filament:filament-android:1.53.4")
+              implementation("com.badlogicgames.gdx:gdx-backend-android:1.12.1")
           }
           EOF
+
+          # engine-android/src/main/AndroidManifest.xml
+          cat << 'EOF' > engine-android/src/main/AndroidManifest.xml
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="Kotlin Filament Engine">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          # engine-android/src/main/kotlin/com/engine/app/MainActivity.kt
+          cat << 'EOF' > engine-android/src/main/kotlin/com/engine/app/MainActivity.kt
+          package com.engine.app
+
+          import android.app.Activity
+          import android.os.Bundle
+          import android.view.MotionEvent
+          import android.view.SurfaceView
+          import engine.gui.GuiButton
+          import engine.gui.Rect
+
+          class MainActivity : Activity() {
+              private val playButton = GuiButton(
+                  bounds = Rect(100f, 100f, 300f, 120f),
+                  onClick = { println("Android button tapped!") }
+              )
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val surfaceView = SurfaceView(this)
+                  setContentView(surfaceView)
+              }
+
+              override fun onTouchEvent(event: MotionEvent): Boolean {
+                  when (event.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> return playButton.onPointerDown(event.x, event.y)
+                      MotionEvent.ACTION_UP -> {
+                          playButton.onPointerUp(event.x, event.y)
+                          return true
+                      }
+                  }
+                  return super.onTouchEvent(event)
+              }
+          }
+          EOF
+
+          # Optional Windows module
+          if [ "${{ inputs.include_windows }}" = "true" ]; then
+            mkdir -p engine-windows/src/main/kotlin
+
+            cat << 'EOF' > engine-windows/build.gradle.kts
+            plugins {
+                kotlin("jvm")
+                application
+            }
+            dependencies {
+                implementation(project(":engine-core"))
+                implementation("com.google.android.filament:filament-java:1.53.4")
+                implementation("com.badlogicgames.gdx:gdx-backend-lwjgl3:1.12.1")
+                runtimeOnly("com.badlogicgames.gdx:gdx-platform:1.12.1:natives-desktop")
+            }
+            application {
+                mainClass.set("MainKt")
+            }
+            kotlin {
+                jvmToolchain(17)
+            }
+            EOF
+
+            cat << 'EOF' > engine-windows/src/main/kotlin/Main.kt
+            import engine.gui.GuiButton
+            import engine.gui.Rect
+
+            fun main() {
+                val playButton = GuiButton(
+                    bounds = Rect(100f, 100f, 300f, 120f),
+                    onClick = { println("Windows button clicked!") }
+                )
+                playButton.onPointerDown(150f, 150f)
+                playButton.onPointerUp(150f, 150f)
+            }
+            EOF
+          fi
 
       - name: Generate Gradle Wrapper
         run: gradle wrapper --gradle-version ${{ inputs.gradle_version }}
@@ -159,5 +269,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .
-          git diff --cached --quiet || git commit -m "chore: bootstrap Kotlin Filament + libGDX engine"
+          git diff --cached --quiet || git commit -m "chore: bootstrap Android + Windows Filament engine"
           git push
